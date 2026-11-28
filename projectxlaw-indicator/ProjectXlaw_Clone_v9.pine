@@ -1,0 +1,320 @@
+// This Pine Script code is subject to the terms of the Mozilla Public License 2.0
+// ProjectXlaw Clone v9 - independent rebuild by Ali Pooya (not AtlasTED's code).
+// step k = 1x + dir*U*C[k], C = 0,1,3,6,11,19,32 ; RF n = sum(k*step k)/sum(k)
+// 1x = close of signal bar ; U = |1x - e| / 4
+// v9 = v8 rules + fix of the lazy-evaluation bug (see pivot block). v8: pushes are PIVOTS OF THE RSI LINE (left 5 / right 4), price of a push = wick of that bar.
+//     signal = first bar whose wick breaks push 2 while RSI diverges, with RSI turning (new 3-bar RSI low/high).
+//     calibrated on 25 exact signal bars of the original on BINANCE:BTCUSDT 15m/30m/1h/4h (Nov 2026).
+//@version=6
+indicator("ProjectXlaw Clone v9", shorttitle = "PXL Clone", overlay = true, max_lines_count = 500, max_labels_count = 500, max_bars_back = 2000)
+hdrSma      = input.bool(false, "*********************** SMA ******************")
+ma1Tf       = input.timeframe("1D", "MA1 Time Frame")
+ma1Len      = input.int(200, "MA1 Period", minval = 1)
+ma1Mode     = input.string("Ignore", "MA1 Mode", options = ["Trend", "Ignore", "Show On Chart Only"])
+ma2Tf       = input.timeframe("60", "MA2 Time Frame")
+ma2Len      = input.int(100, "MA2 Period", minval = 1)
+ma2Mode     = input.string("Ignore", "MA2 Mode", options = ["Trend", "Ignore", "Show On Chart Only"])
+ma3Tf       = input.timeframe("15", "MA3 Time Frame")
+ma3Len      = input.int(50, "MA3 Period", minval = 1)
+ma3Mode     = input.string("Ignore", "MA3 Mode", options = ["Trend", "Ignore", "Show On Chart Only"])
+maOrderChk  = input.bool(false, "MA Order Check")
+drawMAs     = input.bool(false, "Draw MAs On Chart")
+hdrRsi      = input.bool(false, "*********************** RSI ***********************")
+checkHtf    = input.bool(false, "Check Higher TF")
+htfRsiTf    = input.timeframe("1D", "Higher TF for RSI")
+hdrPivot    = input.bool(false, "*********************** Pivot Config ***********************")
+useMajor    = input.bool(true, "Use Major Pivots")
+useMidMajor = input.bool(true, "Use Mid Major Pivots")
+useMinor    = input.bool(true, "Use Minor Pivots")
+useSuper    = input.bool(true, "Use Super Minor Pivots")
+pc1         = input.string("Don't Care", "Pivot Config 1", options = ["In Over Zone", "Out Over Zone", "Don't Care"])
+pc2         = input.string("Don't Care", "Pivot Config 2", options = ["In Over Zone", "Out Over Zone", "Don't Care"])
+pc3         = input.string("Don't Care", "Pivot Config 3", options = ["In Over Zone", "Out Over Zone", "Don't Care"])
+showL67     = input.bool(true, "Show Level 6, 7")
+plotBull    = input.bool(true, "Plot Bullish")
+plotBear    = input.bool(true, "Plot Bearish")
+G = "Clone settings (extra)"
+rsiLen    = input.int(14, "RSI Length", minval = 2, group = G)
+obLvl     = input.float(70.0, "Overbought level", group = G)
+osLvl     = input.float(30.0, "Oversold level", group = G)
+htfMode   = input.string("Over Zone", "Higher TF RSI rule", options = ["Over Zone", "Midline"], group = G)
+pvL       = input.int(5, "RSI pivot: bars on the left", minval = 1, group = G)
+pvR       = input.int(4, "RSI pivot: bars on the right", minval = 1, group = G)
+turnN     = input.int(3, "Signal RSI must be a new low/high of last N bars (0 = off)", minval = 0, group = G)
+lockP1    = input.bool(true, "One ladder per swing (push 1 must not be older than the last same-side signal)", group = G)
+maxWait   = input.int(500, "Max wait after push 2 (bars)", minval = 1, group = G)
+minRsiGap = input.float(0.0, "Min RSI step push 1 -> push 2", minval = 0.0, step = 0.5, group = G)
+smMin     = input.int(6, "Super Minor gap from", minval = 1, group = G, inline = "sm")
+smMax     = input.int(10, "to", minval = 1, group = G, inline = "sm")
+mnMin     = input.int(11, "Minor gap from", minval = 1, group = G, inline = "mn")
+mnMax     = input.int(20, "to", minval = 1, group = G, inline = "mn")
+mmMin     = input.int(21, "Mid Major gap from", minval = 1, group = G, inline = "mm")
+mmMax     = input.int(40, "to", minval = 1, group = G, inline = "mm")
+mjMin     = input.int(41, "Major gap from", minval = 1, group = G, inline = "mj")
+extBack   = input.int(30, "Unit extreme: lookback before push 1 (bars)", minval = 0, group = G)
+useOpp    = input.bool(true, "Unit extreme: also reach back to the last opposite RSI pivot", group = G)
+unitDiv   = input.float(4.0, "Unit = move / ", minval = 0.5, step = 0.5, group = G)
+bigK      = input.float(0.0, "Skip signal if candle range > ATR x (0 = off)", minval = 0.0, step = 0.5, group = G)
+G2 = "Clone display (extra)"
+showAll    = input.bool(false, "Draw all steps at once", group = G2)
+aheadSteps = input.int(2, "Steps shown ahead of price", minval = 0, maxval = 6, group = G2)
+farK       = input.float(6.0, "Hide steps farther than ATR x from current price (0 = off)", minval = 0.0, step = 0.5, group = G2)
+farPct     = input.float(0.0, "Hide steps farther than % from current price (0 = off)", minval = 0.0, step = 0.5, group = G2)
+maxLen     = input.int(300, "Max ladder length (bars)", minval = 5, group = G2)
+showDots   = input.bool(true, "Mid-candle dots", group = G2)
+dotEvery   = input.int(1, "Mid-candle dot every N bars", minval = 1, group = G2)
+dotHideBig = input.bool(true, "Hide dot on very large candles", group = G2)
+dotBigK    = input.float(2.5, "Large candle = range > ATR x", step = 0.1, group = G2)
+bearCol    = input.color(color.new(#f23645, 10), "Bearish color", group = G2)
+bullCol    = input.color(color.new(#4caf50, 10), "Bullish color", group = G2)
+tagTxtCol  = input.color(color.new(#363a45, 0), "Tag text color", group = G2)
+priceCol   = input.color(color.new(#ffffff, 0), "Price text color", group = G2)
+rfCol      = input.color(color.new(#2962ff, 0), "Risk free color", group = G2)
+rsiV = ta.rsi(close, rsiLen)
+atrV = ta.atr(14)
+chartSec = timeframe.in_seconds()
+hi1 = timeframe.in_seconds(ma1Tf) > chartSec
+hi2 = timeframe.in_seconds(ma2Tf) > chartSec
+hi3 = timeframe.in_seconds(ma3Tf) > chartSec
+hiR = timeframe.in_seconds(htfRsiTf) > chartSec
+ma1 = request.security(syminfo.tickerid, ma1Tf, ta.sma(close, ma1Len)[hi1 ? 1 : 0], lookahead = hi1 ? barmerge.lookahead_on : barmerge.lookahead_off)
+ma2 = request.security(syminfo.tickerid, ma2Tf, ta.sma(close, ma2Len)[hi2 ? 1 : 0], lookahead = hi2 ? barmerge.lookahead_on : barmerge.lookahead_off)
+ma3 = request.security(syminfo.tickerid, ma3Tf, ta.sma(close, ma3Len)[hi3 ? 1 : 0], lookahead = hi3 ? barmerge.lookahead_on : barmerge.lookahead_off)
+htfRsi = request.security(syminfo.tickerid, htfRsiTf, ta.rsi(close, rsiLen)[hiR ? 1 : 0], lookahead = hiR ? barmerge.lookahead_on : barmerge.lookahead_off)
+var OFFS = array.from(0.0, 1.0, 3.0, 6.0, 11.0, 19.0, 32.0)
+type Ladder
+    bool  bear
+    int   x1
+    float s1
+    float u
+    int   n
+    int   shown = 0
+    int   reached = 1
+    float deep
+    bool  active = true
+    int   xe
+    array<line>  lns
+    array<label> lbs
+    array<label> mids
+    array<label> rfTxt
+zoneOk(string cfg, float r, bool bear) =>
+    bool inZone = bear ? r >= obLvl : r <= osLvl
+    cfg == "In Over Zone" ? inZone : cfg == "Out Over Zone" ? not inZone : true
+maOk(float ma, string mode, bool bull) =>
+    mode != "Trend" ? true : na(ma) ? false : bull ? close > ma : close < ma
+filtersOk(bool bull) =>
+    bool ok = maOk(ma1, ma1Mode, bull) and maOk(ma2, ma2Mode, bull) and maOk(ma3, ma3Mode, bull)
+    if maOrderChk
+        ok := ok and not na(ma1) and not na(ma2) and not na(ma3) and (bull ? (ma3 > ma2 and ma2 > ma1) : (ma3 < ma2 and ma2 < ma1))
+    if checkHtf
+        ok := ok and (na(htfRsi) ? false : htfMode == "Over Zone" ? (bull ? htfRsi <= osLvl : htfRsi >= obLvl) : (bull ? htfRsi < 50 : htfRsi > 50))
+    ok
+tierOf(int gap) =>
+    string t = ""
+    if gap >= mjMin
+        t := useMajor ? "Major" : ""
+    else if gap >= mmMin
+        t := useMidMajor ? "Mid Major" : ""
+    else if gap >= mnMin
+        t := useMinor ? "Minor" : ""
+    else
+        t := useSuper ? "Super Minor" : ""
+    t
+extremeFrom(bool bear, int fromBar) =>
+    int back = math.min(math.max(bar_index - math.max(fromBar, 0), 0), 1500)
+    float e = bear ? low : high
+    for i = 0 to back
+        e := bear ? math.min(e, low[i]) : math.max(e, high[i])
+    e
+var array<Ladder> act = array.new<Ladder>(2)
+// RSI pivots (push candidates). side 0 = bearish (RSI highs), side 1 = bullish (RSI lows)
+var array<int>   pvBar0 = array.new<int>()
+var array<float> pvPx0  = array.new<float>()
+var array<float> pvRs0  = array.new<float>()
+var array<int>   pvBar1 = array.new<int>()
+var array<float> pvPx1  = array.new<float>()
+var array<float> pvRs1  = array.new<float>()
+var bool used0 = false
+var bool used1 = false
+var int  last0 = na
+var int  last1 = na
+stepPx(Ladder lad, int k) =>
+    lad.s1 + (lad.bear ? 1.0 : -1.0) * lad.u * OFFS.get(k - 1)
+rfPx(Ladder lad, int k) =>
+    float w = 0.0
+    float wp = 0.0
+    for j = 1 to k
+        w += j
+        wp += j * stepPx(lad, j)
+    wp / w
+stretch(Ladder lad, int x2) =>
+    lad.xe := math.max(x2, lad.x1 + 1)
+    for ln in lad.lns
+        line.set_x2(ln, lad.xe)
+    int xm = int(math.round((lad.x1 + lad.xe) / 2.0))
+    for lb in lad.mids
+        label.set_x(lb, xm)
+    for lb in lad.rfTxt
+        label.set_x(lb, lad.xe)
+    true
+// redraw steps 1..target (deletes and recreates, so far steps leave the auto-scale)
+draw(Ladder lad, int target) =>
+    if target != lad.shown
+        for ln in lad.lns
+            ln.delete()
+        for lb in lad.lbs
+            lb.delete()
+        for lb in lad.mids
+            lb.delete()
+        for lb in lad.rfTxt
+            lb.delete()
+        lad.lns.clear()
+        lad.lbs.clear()
+        lad.mids.clear()
+        lad.rfTxt.clear()
+        color col = lad.bear ? bearCol : bullCol
+        string ids = "1"
+        for k = 1 to target
+            float s = stepPx(lad, k)
+            lad.lns.push(line.new(lad.x1, s, lad.xe, s, color = color.new(col, 0), width = 2))
+            lad.lbs.push(label.new(lad.x1, s, str.tostring(k) + "x", style = label.style_label_right, color = col, textcolor = tagTxtCol, size = size.small))
+            lad.mids.push(label.new(lad.x1, s, str.tostring(s, format.mintick), style = label.style_label_center, color = color(na), textcolor = priceCol, size = size.small))
+            if k > 1
+                ids += "," + str.tostring(k)
+                float rf = rfPx(lad, k)
+                lad.lns.push(line.new(lad.x1, rf, lad.xe, rf, color = rfCol, style = line.style_dotted, width = 2))
+                lad.rfTxt.push(label.new(lad.xe, rf, "Risk free level " + ids + " - " + str.tostring(rf, format.mintick), style = label.style_label_left, color = color(na), textcolor = rfCol, size = size.tiny))
+        lad.shown := target
+        stretch(lad, lad.xe)
+    true
+// steps wanted now: reached + ahead, capped by distance from the CURRENT close
+wanted(Ladder lad) =>
+    int target = showAll ? lad.n : math.min(lad.n, lad.reached + aheadSteps)
+    if not showAll and (farK > 0 or farPct > 0)
+        float lim = math.min(farK > 0 ? farK * nz(atrV, lad.u) : 1e100, farPct > 0 ? close * farPct / 100.0 : 1e100)
+        int ok = math.min(2, lad.n)
+        for k = 3 to lad.n
+            if k <= lad.reached or math.abs(stepPx(lad, k) - close) <= lim
+                ok := k
+            else
+                break
+        target := math.min(target, math.max(ok, lad.reached))
+    math.max(target, 1)
+finish(int side, int x2) =>
+    Ladder lad = act.get(side)
+    if not na(lad)
+        if lad.active
+            lad.active := false
+            stretch(lad, x2)
+            if not showAll
+                draw(lad, math.min(lad.shown, math.max(lad.reached + 1, 2)))
+    true
+newLadder(bool bear, int aBar, float aPx, int bBar, float bPx, string tier) =>
+    int side = bear ? 0 : 1
+    finish(side, bar_index)
+    color lineCol = color.new(bear ? bearCol : bullCol, 0)
+    line.new(aBar, aPx, bBar, bPx, color = lineCol, width = 1)
+    line.new(bBar, bPx, bar_index, bear ? high : low, color = lineCol, width = 1)
+    label.new(aBar, aPx, tier, style = bear ? label.style_label_down : label.style_label_up, color = color(na), textcolor = lineCol, size = size.tiny)
+    int lo = aBar - extBack
+    if useOpp
+        array<int> op = bear ? pvBar1 : pvBar0
+        if op.size() > 0
+            for q = op.size() - 1 to 0
+                if op.get(q) < aBar
+                    lo := math.min(lo, op.get(q))
+                    break
+    float s1 = close
+    float u = math.abs(s1 - extremeFrom(bear, lo)) / unitDiv
+    if na(u) or u <= 0
+        u := nz(atrV, syminfo.mintick * 10)
+    int n = showL67 ? 7 : 5
+    Ladder lad = Ladder.new(bear, bar_index, s1, u, n, deep = s1 + (bear ? 1.0 : -1.0) * u * OFFS.get(n - 1), xe = bar_index + 1, lns = array.new<line>(), lbs = array.new<label>(), mids = array.new<label>(), rfTxt = array.new<label>())
+    draw(lad, wanted(lad))
+    act.set(side, lad)
+    alert((bear ? "PXL Bearish " : "PXL Bullish ") + tier + " ladder, 1x = " + str.tostring(s1, format.mintick), alert.freq_once_per_bar_close)
+    true
+for side = 0 to 1
+    Ladder lad = act.get(side)
+    if not na(lad)
+        if lad.active
+            if lad.reached < lad.n
+                for k = lad.reached + 1 to lad.n
+                    if lad.bear ? high >= stepPx(lad, k) : low <= stepPx(lad, k)
+                        lad.reached := k
+            if (lad.bear ? high >= lad.deep : low <= lad.deep) or bar_index - lad.x1 >= maxLen
+                finish(side, bar_index)
+            else
+                stretch(lad, bar_index)
+                draw(lad, wanted(lad))
+// ---- RSI pivot detection (confirmed pvR bars later, same as ta.pivothigh timing)
+float rP = rsiV[pvR]
+bool enough = bar_index >= pvL + pvR + rsiLen
+// v9 FIX: every ta.highest/ta.lowest runs on EVERY bar (Pine v6 'and' is lazy; a call skipped on some bars
+// only sees its own partial history, which broke the right-side pivot check in v8 on TradingView)
+float rLeftHi  = ta.highest(rsiV, pvL + 1)[pvR]
+float rRightHi = ta.highest(rsiV, pvR)
+float rLeftLo  = ta.lowest(rsiV, pvL + 1)[pvR]
+float rRightLo = ta.lowest(rsiV, pvR)
+bool isPH = enough and rP >= rLeftHi and rP > rRightHi
+bool isPL = enough and rP <= rLeftLo and rP < rRightLo
+if isPH
+    pvBar0.push(bar_index - pvR)
+    pvPx0.push(high[pvR])
+    pvRs0.push(rP)
+    used0 := false
+    if pvBar0.size() > 100
+        pvBar0.shift()
+        pvPx0.shift()
+        pvRs0.shift()
+if isPL
+    pvBar1.push(bar_index - pvR)
+    pvPx1.push(low[pvR])
+    pvRs1.push(rP)
+    used1 := false
+    if pvBar1.size() > 100
+        pvBar1.shift()
+        pvPx1.shift()
+        pvRs1.shift()
+float rHiPrev = ta.highest(rsiV, math.max(turnN, 1))[1]
+float rLoPrev = ta.lowest(rsiV, math.max(turnN, 1))[1]
+bool calm = bigK <= 0 or na(atrV[1]) or (high - low) <= bigK * atrV[1]
+// ---- bearish trigger
+if plotBear and not used0 and pvBar0.size() >= 2 and calm
+    int   n0 = pvBar0.size()
+    int   aB = pvBar0.get(n0 - 2)
+    float aP = pvPx0.get(n0 - 2)
+    float aR = pvRs0.get(n0 - 2)
+    int   bB = pvBar0.get(n0 - 1)
+    float bP = pvPx0.get(n0 - 1)
+    float bR = pvRs0.get(n0 - 1)
+    bool turn = turnN <= 0 or rsiV >= rHiPrev
+    if bar_index - bB <= maxWait and high > bP and rsiV < bR and turn and bP > aP and aR > bR + minRsiGap and (not lockP1 or na(last0) or aB >= last0)
+        bool zones = zoneOk(pc1, aR, true) and zoneOk(pc2, bR, true) and zoneOk(pc3, rsiV, true)
+        string t = tierOf(bB - aB)
+        used0 := true
+        if zones and t != "" and filtersOk(false)
+            last0 := bar_index
+            newLadder(true, aB, aP, bB, bP, t)
+// ---- bullish trigger
+if plotBull and not used1 and pvBar1.size() >= 2 and calm
+    int   n1 = pvBar1.size()
+    int   aB = pvBar1.get(n1 - 2)
+    float aP = pvPx1.get(n1 - 2)
+    float aR = pvRs1.get(n1 - 2)
+    int   bB = pvBar1.get(n1 - 1)
+    float bP = pvPx1.get(n1 - 1)
+    float bR = pvRs1.get(n1 - 1)
+    bool turn = turnN <= 0 or rsiV <= rLoPrev
+    if bar_index - bB <= maxWait and low < bP and rsiV > bR and turn and bP < aP and aR < bR - minRsiGap and (not lockP1 or na(last1) or aB >= last1)
+        bool zones = zoneOk(pc1, aR, false) and zoneOk(pc2, bR, false) and zoneOk(pc3, rsiV, false)
+        string t = tierOf(bB - aB)
+        used1 := true
+        if zones and t != "" and filtersOk(true)
+            last1 := bar_index
+            newLadder(false, aB, aP, bB, bP, t)
+plot(drawMAs or ma1Mode == "Show On Chart Only" ? ma1 : na, "MA1", color = color.orange, linewidth = 2)
+plot(drawMAs or ma2Mode == "Show On Chart Only" ? ma2 : na, "MA2", color = color.purple, linewidth = 2)
+plot(drawMAs or ma3Mode == "Show On Chart Only" ? ma3 : na, "MA3", color = color.teal, linewidth = 2)
+bool dotOk = showDots and bar_index % dotEvery == 0 and (not dotHideBig or na(atrV) or (high - low) <= dotBigK * atrV)
+plotchar(dotOk ? hl2 : na, "Mid Dot", "○", location = location.absolute, color = rfCol, size = size.tiny, editable = false, display = display.pane)
