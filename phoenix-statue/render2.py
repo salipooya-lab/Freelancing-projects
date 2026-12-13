@@ -6,9 +6,9 @@ from PIL import Image
 OUT = os.path.expanduser("~/workspace/karlancer/phoenix-statue/final")
 def color(name):
     if name.startswith(("01","02","03","04")): return (46,139,116)
-    if name.startswith(("05","06","07","08","09","16")): return (53,161,132)
-    if name.startswith(("10","11","12")): return (201,138,61)
-    if name.startswith(("13","14","17")): return (150,98,40)
+    if name.startswith(("05","06","07","08","09","10","12","16b")): return (53,161,132)
+    if name.startswith(("11","16")): return (201,138,61)
+    if name.startswith(("13","14","17")): return (170,112,46)
     if name.startswith("18"): return (242,234,216)
     return (217,164,65)
 
@@ -68,7 +68,13 @@ def render(fname, az_deg, el_deg, W=900, H=1250):
             if not upd.any(): continue
             sub_z[upd]=depth[upd]
             pix=(w0[:,:,None]*cols[i,0]+w1[:,:,None]*cols[i,1]+w2[:,:,None]*cols[i,2])
-            img[y0:y1+1,x0:x1+1][upd]=pix[upd].astype(np.uint8)
+            # fine patina speckle (procedural, like cast bronze finish)
+            hsh=np.sin((xs//5)*127.1+(ys//5)*311.7)*43758.5453
+            speck=hsh-np.floor(hsh)
+            gold=np.array([222,170,84],float); deep=np.array([18,92,76],float)
+            pix=np.where((speck>0.93)[:,:,None], pix*0.8+gold[None,None,:]*0.2, pix)
+            pix=np.where((speck<0.05)[:,:,None], pix*0.8+deep[None,None,:]*0.2, pix)
+            img[y0:y1+1,x0:x1+1][upd]=np.clip(pix,0,255)[upd].astype(np.uint8)
     Image.fromarray(img).save(os.path.join(OUT,fname))
     print(fname)
 
