@@ -34,9 +34,18 @@ def render(fname, az_deg, el_deg, W=900, H=1250):
         n=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])
         ln=np.linalg.norm(n,axis=1,keepdims=True); ln[ln==0]=1; n=n/ln
         # face normal in original space for lighting: use rotated normal, light in view space
-        shade=0.42+0.58*np.abs(n@light)
+        shade=0.45+0.62*np.abs(n@light)
         base=np.array(color(name),float)
-        cols=np.clip(base[None,:]*shade[:,None],0,255)
+        # mottled patina per-vertex (smooth interpolation across triangles)
+        vx=vr[faces]
+        noise=0.5+0.5*np.sin(vx[:,:,0]*0.55+np.sin(vx[:,:,2]*0.8)*2.2)*np.sin(vx[:,:,2]*0.65+np.sin(vx[:,:,0]*0.45)*1.8)
+        patina=np.array([34,150,122],float); bronze=np.array([196,132,58],float)
+        is_green = base[1] > base[0]
+        mix = (0.18+0.5*noise) if is_green else (0.62+0.33*noise)
+        mottled = patina[None,None,:]*(1-mix[:,:,None]) + bronze[None,None,:]*mix[:,:,None]
+        if name.startswith("18"):
+            mottled=np.tile(base,(len(tris),3,1))
+        cols=np.clip(mottled*shade[:,None,None],0,255)
         px=(tris[:,:,0]*scale+W/2)
         py=(H/2-tris[:,:,2]*scale)
         pz=tris[:,:,1]  # depth, larger = closer to viewer (front +Y)
@@ -58,7 +67,8 @@ def render(fname, az_deg, el_deg, W=900, H=1250):
             upd=inside&(depth>sub_z)
             if not upd.any(): continue
             sub_z[upd]=depth[upd]
-            img[y0:y1+1,x0:x1+1][upd]=cols[i].astype(np.uint8)
+            pix=(w0[:,:,None]*cols[i,0]+w1[:,:,None]*cols[i,1]+w2[:,:,None]*cols[i,2])
+            img[y0:y1+1,x0:x1+1][upd]=pix[upd].astype(np.uint8)
     Image.fromarray(img).save(os.path.join(OUT,fname))
     print(fname)
 

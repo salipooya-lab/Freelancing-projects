@@ -46,11 +46,11 @@ def draw_ring(ax, dx=0, dz=0, fc="none", ec="#20584a", lw=1.2):
 
 def draw_base(ax, dx=0, dz=0, ec="#20584a"):
     # front profile of stepped base + column (widths = diameters)
-    prof = [(-50, 0), (50, 0), (50, 9), (45, 12.5), (38, 12.5), (38, 19),
-            (33.5, 22.5), (17, 22.5), (10.5, 30), (9.5, 34), (7, 43),
-            (11.5, 44), (11.5, 57), (-11.5, 57), (-11.5, 44), (-7, 43),
-            (-9.5, 34), (-10.5, 30), (-17, 22.5), (-33.5, 22.5), (-38, 19),
-            (-38, 12.5), (-45, 12.5), (-50, 9)]
+    prof = [(-50, 0), (50, 0), (50, 7), (45, 10), (38, 10), (38, 15),
+            (33.5, 18), (16, 18), (10, 27), (9.5, 32), (6.5, 44),
+            (9.5, 45), (9.5, 56), (-9.5, 56), (-9.5, 45), (-6.5, 44),
+            (-9.5, 32), (-10, 27), (-16, 18), (-33.5, 18), (-38, 15),
+            (-38, 10), (-45, 10), (-50, 7)]
     ax.add_patch(MplPoly([(x+dx, z+dz) for x, z in prof], closed=True,
                          facecolor="#d8ece5", edgecolor=ec, lw=0.9))
 
@@ -80,7 +80,7 @@ ax = axes[0]
 draw_base(ax); draw_ring(ax)
 for n in outlines:
     draw_outline(ax, n, alpha=0.55)
-ax.add_patch(Circle((38, 136), 7, facecolor="#f3d9a4", edgecolor="#8a6420", lw=0.8))
+ax.add_patch(Circle((33, 131), 6.8, facecolor="#f3d9a4", edgecolor="#8a6420", lw=0.8))
 for (x, z, rr) in [(24.7, 144.5, 3.3), (29.8, 150.3, 1.9), (20.3, 152.5, 1.6), (21, 157.6, 1.7)]:
     ax.add_patch(Circle((x, z), rr, facecolor="#d9a441", edgecolor="#8a6420", lw=0.6))
 ax.plot([0], [118], marker="+", color="red", ms=12)
@@ -139,7 +139,7 @@ for n in outlines:
     cx = sum(p[0] for p in pts)/len(pts) + dx; cz = sum(p[1] for p in pts)/len(pts) + dz
     ax.text(cx, cz, n[:3].rstrip("abcd"), fontsize=8, ha="center", fontweight="bold",
             bbox=dict(boxstyle="circle,pad=0.18", fc="white", ec="#20584a", lw=0.6))
-ax.add_patch(Circle((38+20, 136+20), 7, facecolor="#f3d9a4", edgecolor="#8a6420"))
+ax.add_patch(Circle((33+20, 131+20), 6.8, facecolor="#f3d9a4", edgecolor="#8a6420"))
 ax.text(58, 156, "15", fontsize=8, ha="center", fontweight="bold")
 for (x, z, rr) in [(24.7, 144.5, 3.3), (29.8, 150.3, 1.9), (20.3, 152.5, 1.6), (21, 157.6, 1.7)]:
     ax.add_patch(Circle((x+4, z+34), rr, facecolor="#d9a441", edgecolor="#8a6420", lw=0.6))

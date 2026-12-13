@@ -63,7 +63,7 @@ def catmull(pts, samples=10):
     return out
 
 HOLES = {"07_main_crescent": [(-12, 84)], "10_body": [(-12, 84), (6, 100)],
-         "12_head": [(31, 120)], "16_front_wing": [(6, 100)],
+         "12_head": [(30, 118)], "16_front_wing": [(6, 100)],
          "17b_tail_feather_2": [(-37, 63)], "05_outer_ring": [(0, 52), (-37, 63)]}
 
 doc = ezdxf.new("R2010"); doc.units = units.MM
@@ -104,8 +104,8 @@ for hx, hz in HOLES["05_outer_ring"]:
     msp.add_circle((cx+hx, cy+hz-118), 2.25, dxfattribs={"layer": "HOLES"})
 msp.add_text("05_outer_ring  t=8mm  x3 layers of 3mm (or cast)",
              dxfattribs={"layer": "LABEL", "height": 4}).set_placement((cx-70, cy+76))
-msp.add_circle((cx+190, cy), 7, dxfattribs={"layer": "CUT"})
-msp.add_text("15_sun_disc d=14 t=5", dxfattribs={"layer": "LABEL", "height": 4}).set_placement((cx+175, cy+14))
+msp.add_circle((cx+190, cy), 6.8, dxfattribs={"layer": "CUT"})
+msp.add_text("15_sun_disc d=13.6 t=5", dxfattribs={"layer": "LABEL", "height": 4}).set_placement((cx+175, cy+14))
 msp.add_circle((cx+300, cy), 45, dxfattribs={"layer": "CUT"})
 msp.add_text("01b_base_bottom_plate d=90 t=2", dxfattribs={"layer": "LABEL", "height": 4}).set_placement((cx+250, cy+50))
 notes = ["PHOENIX STATUE - LASER CUTTING LAYOUT - units mm - brass sheet 3 mm",
