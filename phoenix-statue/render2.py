@@ -5,10 +5,14 @@ from PIL import Image
 
 OUT = os.path.expanduser("~/workspace/karlancer/phoenix-statue/final")
 def color(name):
-    if name.startswith(("01","02","03","04")): return (46,139,116)
-    if name.startswith(("05","06","07","08","09","10","12","16b")): return (53,161,132)
-    if name.startswith(("11","16")): return (201,138,61)
-    if name.startswith(("13","14","17")): return (170,112,46)
+    exact = {"06": (26,118,98), "07": (42,164,132), "08": (18,92,78),
+             "09": (34,146,116), "05": (40,156,126), "10": (30,142,112),
+             "12b": (86,168,128), "12": (30,122,102), "16b": (36,150,120), "15": (112,152,92), "14a": (150,104,52), "14b": (104,140,96), "14c": (166,116,56), "14d": (92,132,92), "14e": (182,126,60)}
+    for k, v in exact.items():
+        if name.startswith(k): return v
+    if name.startswith(("01","02","03","04")): return (58,148,118)
+    if name.startswith(("11","16")): return (205,142,62)
+    if name.startswith(("13","14","17")): return (176,116,48)
     if name.startswith("18"): return (242,234,216)
     return (217,164,65)
 
@@ -16,7 +20,11 @@ meshes=[]
 for f in sorted(glob.glob(os.path.join(OUT,"STL_parts","*.stl"))):
     m=trimesh.load(f)
     if hasattr(m,"geometry"): m=trimesh.util.concatenate(list(m.geometry.values()))
-    meshes.append((os.path.basename(f)[:-4], np.asarray(m.vertices), np.asarray(m.faces)))
+    try:
+        sharp = m.face_adjacency_edges[m.face_adjacency_angles > 0.65]
+    except Exception:
+        sharp = np.empty((0,2),int)
+    meshes.append((os.path.basename(f)[:-4], np.asarray(m.vertices), np.asarray(m.faces), np.asarray(sharp)))
 
 def render(fname, az_deg, el_deg, W=900, H=1250):
     az, el = np.radians(az_deg), np.radians(el_deg)
@@ -28,7 +36,7 @@ def render(fname, az_deg, el_deg, W=900, H=1250):
     zbuf=np.full((H,W),-1e18)
     scale=min(W/165, H/245)
     light=np.array([0.35,0.85,0.4]); light/=np.linalg.norm(light)
-    for name,v,faces in meshes:
+    for name,v,faces,sharp in meshes:
         vr=(R@(v-np.array([0,0,108])).T).T
         tris=vr[faces]
         n=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])
@@ -39,10 +47,12 @@ def render(fname, az_deg, el_deg, W=900, H=1250):
         # mottled patina per-vertex (smooth interpolation across triangles)
         vx=vr[faces]
         noise=0.5+0.5*np.sin(vx[:,:,0]*0.55+np.sin(vx[:,:,2]*0.8)*2.2)*np.sin(vx[:,:,2]*0.65+np.sin(vx[:,:,0]*0.45)*1.8)
-        patina=np.array([34,150,122],float); bronze=np.array([196,132,58],float)
+        bronze=np.array([196,132,58],float)
         is_green = base[1] > base[0]
-        mix = (0.18+0.5*noise) if is_green else (0.62+0.33*noise)
-        mottled = patina[None,None,:]*(1-mix[:,:,None]) + bronze[None,None,:]*mix[:,:,None]
+        if is_green:
+            mottled = base[None,None,:]*(0.82+0.36*noise[:,:,None]) + bronze[None,None,:]*(0.10*noise[:,:,None])
+        else:
+            mottled = base[None,None,:]*(0.85+0.3*noise[:,:,None])
         if name.startswith("18"):
             mottled=np.tile(base,(len(tris),3,1))
         cols=np.clip(mottled*shade[:,None,None],0,255)
@@ -69,6 +79,10 @@ def render(fname, az_deg, el_deg, W=900, H=1250):
             sub_z[upd]=depth[upd]
             pix=(w0[:,:,None]*cols[i,0]+w1[:,:,None]*cols[i,1]+w2[:,:,None]*cols[i,2])
             # fine patina speckle (procedural, like cast bronze finish)
+            # large patina blotches like cast bronze finish
+            blotch=np.sin(xs*0.13+np.sin(ys*0.09)*5.0)*np.sin(ys*0.11+np.sin(xs*0.07)*5.0)+0.6*np.sin(xs*0.31+ys*0.23)
+            bronze_mix=np.clip((blotch-0.25)*0.9,0,0.5)
+            pix=pix*(1-bronze_mix[:,:,None])+np.array([188,124,54],float)[None,None,:]*bronze_mix[:,:,None]
             hsh=np.sin((xs//5)*127.1+(ys//5)*311.7)*43758.5453
             speck=hsh-np.floor(hsh)
             gold=np.array([222,170,84],float); deep=np.array([18,92,76],float)
@@ -78,7 +92,7 @@ def render(fname, az_deg, el_deg, W=900, H=1250):
     Image.fromarray(img).save(os.path.join(OUT,fname))
     print(fname)
 
-render("preview_front.png",0,4)
+render("preview_front.png",-7,10)
 render("preview_perspective.png",-32,10)
 render("preview_side.png",90,4)
 render("preview_back.png",180,6)
