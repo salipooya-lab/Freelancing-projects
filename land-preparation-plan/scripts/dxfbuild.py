@@ -7,6 +7,9 @@ from ezdxf import const
 from shapely.geometry import Polygon, MultiPolygon, LineString, MultiLineString, Point
 from shapely.ops import unary_union, polylabel
 from model import *
+import cadtext as CT
+OUTLINE_MODE = [False]
+LAYER_COLOR = {}
 
 FD = str.maketrans('0123456789.', '۰۱۲۳۴۵۶۷۸۹٫')
 def fa(x, nd=0):
@@ -87,17 +90,62 @@ class Sheet:
         f = self.T if sheet else self.M_
         self.msp.add_lwpolyline([f(*c) for c in coords], close=close, dxfattribs=dict(layer=lay, **kw))
     def text(self, s, x, y, h, lay='TEXT', align='MC', sheet=True, color=None, width=None, rot=0):
+        """AutoCAD-safe: one TEXT entity per single-direction run, no ZWNJ, manual line breaks."""
         f = self.T if sheet else self.M_
-        ap = {'MC': MTextEntityAlignment.MIDDLE_CENTER, 'MR': MTextEntityAlignment.MIDDLE_RIGHT,
-              'ML': MTextEntityAlignment.MIDDLE_LEFT, 'TR': MTextEntityAlignment.TOP_RIGHT,
-              'TC': MTextEntityAlignment.TOP_CENTER, 'TL': MTextEntityAlignment.TOP_LEFT}[align]
-        at = {'layer': lay, 'style': 'FA', 'char_height': h}
-        if color is not None: at['color'] = color
-        if width: at['width'] = width
-        if rot: at['rotation'] = rot
-        m = self.msp.add_mtext(s, dxfattribs=at)
-        m.set_location(f(x, y), attachment_point=ap)
-        return m
+        ax, ay = f(x, y)
+        src = [l for l in str(s).split(chr(92) + 'P')]
+        lines = []
+        for l in src:
+            if width:
+                lines += CT.wrap(l, h, width * 0.9)
+            else:
+                lines.append(CT.clean(l).strip())
+        lines = [l for l in lines if l.strip()]
+        if not lines:
+            return
+        ls = 1.6 * h
+        n = len(lines)
+        if align[0] == 'M':
+            top = (n - 1) * ls / 2
+        else:   # top aligned: first line middle one half-height below anchor
+            top = -0.75 * h
+        ca, sa = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+        def P(u, v):
+            return (ax + u * ca - v * sa, ay + u * sa + v * ca)
+        at = {'layer': lay, 'style': 'FA'}
+        if color is not None:
+            at['color'] = color
+        for i, line in enumerate(lines):
+            vm = top - i * ls          # middle of this line (local)
+            items, tot = CT.layout(line, h)
+            if align[1] == 'R':
+                r0 = 0.0
+            elif align[1] == 'C':
+                r0 = tot / 2
+            else:
+                r0 = tot
+            if OUTLINE_MODE[0]:
+                for t, k, xl, xr in items:
+                    loops, w = CT.outline_loops(t, k, h)
+                    if not loops:
+                        continue
+                    sx = (xr - xl) / w if w else 1
+                    hh = self.msp.add_hatch(dxfattribs={'layer': 'TEXT-OUTLINE', 'color': color if color is not None else LAYER_COLOR.get(lay, 7)})
+                    hh.set_solid_fill(color=color if color is not None else LAYER_COLOR.get(lay, 7))
+                    for lp in loops:
+                        pts = [P(r0 + xl + px * sx, vm - 0.5 * h + py) for px, py in lp]
+                        hh.paths.add_polyline_path(pts, is_closed=True)
+                continue
+            fit_single = width and tot > 0.8 * width
+            if len(items) == 1 and not fit_single:
+                t = self.msp.add_text(items[0][0], height=h, dxfattribs=dict(at, rotation=rot))
+                al = {'R': TextEntityAlignment.MIDDLE_RIGHT, 'C': TextEntityAlignment.MIDDLE_CENTER,
+                      'L': TextEntityAlignment.MIDDLE_LEFT}[align[1]]
+                t.set_placement(P(0, vm), align=al)
+                continue
+            for t_, k, xl, xr in items:
+                t = self.msp.add_text(t_, height=h, dxfattribs=dict(at))
+                t.set_placement(P(r0 + xl, vm - 0.5 * h), P(r0 + xr, vm - 0.5 * h), align=TextEntityAlignment.FIT)
     def rect(self, x0, y0, x1, y1, lay, **kw):
         self.pline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], lay, sheet=True, close=True, **kw)
     def fillrect(self, x0, y0, x1, y1, lay, rgb):
@@ -126,7 +174,7 @@ def frame(sh, code, title, extra=''):
     sh.text(title, x1 - 15, 190, 12, 'TITLE', 'MR')
     sh.text(extra, x1 - 15, 145, 8, 'TEXT', 'MR')
     sh.text('مقیاس: ۱:۲۰۰۰ (کاغذ A1)     واحد: متر', x1 - 15, 95, 7, 'TEXT', 'MR')
-    sh.text('مبنا: نقشه پارسل‌بندی کارفرما (پارسل بندی.dwg)، مصوبه شورای عالی شهرسازی ۱۳۸۹ و منابع ارائه‌شده کارفرما',
+    sh.text('مبنا: نقشه پارسل‌بندی محدوده، مصوبه شورای عالی شهرسازی و معماری ۱۳۸۹ و منابع طرح',
             x1 - 15, 45, 5.6, 'TEXT', 'MR')
     sh.text('شماره نقشه: ' + fa(code), x0 + 15, 95, 7, 'TEXT', 'ML')
     sh.text('تاریخ: آذر ۱۴۰۵', x0 + 15, 45, 6, 'TEXT', 'ML')
@@ -136,7 +184,7 @@ def frame(sh, code, title, extra=''):
     h.paths.add_polyline_path([sh.T(nx, ny + 40), sh.T(nx + 14, ny - 20), sh.T(nx, ny - 8)], is_closed=True)
     sh.pline([(nx, ny + 40), (nx + 14, ny - 20), (nx, ny - 8)], 'FRAME', close=True, sheet=True)
     sh.text('N', nx, ny + 58, 14, 'FRAME', 'MC')
-    sh.text('شمال (فرض: بالای نقشه کارفرما)', nx, ny - 38, 5.5, 'FRAME', 'MC')
+    sh.text('شمال', nx, ny - 38, 5.5, 'FRAME', 'MC')
     bx0, by = 80, 185
     for i in range(4):
         x = bx0 + i * 50
@@ -385,13 +433,13 @@ def network_table(sh):
     for k, v in enumerate(vals):
         cell(sh, X[k + 1], y - 14, X[k], y, v, 4.8, (235, 235, 235))
     y -= 14
-    notes = ['مبنای طراحی: کتاب «شبکه ارتباطی در طراحی شهری» (منبع ارائه‌شده کارفرما):',
+    notes = ['مبنای طراحی: کتاب «شبکه ارتباطی در طراحی شهری» ',
              '- خیابان جمع و پخش‌کننده: عرض ۱۸ متر (۱۲ متر سواره و ۲×۳ متر پیاده‌رو)، سرعت ۵۰ کیلومتر، فاصله تقاطع‌ها حدود ۴۰۰ متر.',
              '- خیابان محلی (فرعی): عرض ۱۰ متر (۵٫۵ متر سواره و ۲×۲٫۲۵ متر پیاده‌رو)، سرعت ۳۰ کیلومتر، فاصله تقاطع‌ها حدود ۱۰۰ متر.',
              '- سلسله‌مراتب دسترسی بر حسب تعداد واحد: کوچه پیاده‌ و سواره تا ۳۰ واحد، فرعی مسکونی تا ۱۰۰ واحد،',
              '  خیابان محلی تا ۴۰۰ واحد، جمع‌کننده تا ۱٬۵۰۰ واحد (محله پیشنهادی: حدود ' + fa(round(DU['ALL'])) + ' واحد).',
-             '- معابر جمع‌کننده در فضاهای بین بلوک‌های نقشه پارسل‌بندی کارفرما و بدون تغییر قطعات او ترسیم شده‌اند.',
-             '- میدان مرکز محله (دایره نقشه کارفرما، شعاع حدود ' + fa(round(PLAZA_R)) + ' متر) گره اصلی و محل خدمات مرکزی است.',
+             '- معابر جمع‌کننده در فضاهای بین بلوک‌های نقشه پارسل‌بندی و بدون تغییر قطعات ترسیم شده‌اند.',
+             '- میدان مرکز محله (شعاع حدود ' + fa(round(PLAZA_R)) + ' متر) گره اصلی و محل خدمات مرکزی است.',
              '- پیاده‌راه‌ها مدارس، مهدکودک‌ها و بوستان‌های کودک را بدون عبور از جمع‌کننده‌ها به هم وصل می‌کنند.',
              '- دسترسی بلوک‌های لبه از معبر پیرامونی موجود است (خارج از محدوده طرح، عرض آن نامشخص).']
     for i, s in enumerate(notes):
@@ -440,7 +488,7 @@ def zone_table(sh):
     X = [x1]
     for w in W: X.append(X[-1] - w)
     y = 1100
-    sh.text('جدول مشخصات زیرپهنه‌های مسکونی پیشنهادی (ضوابط از نگاره ۴-۵ ارائه‌شده کارفرما)', x1, y + 12, 6.5, 'TABLE-TEXT', 'MR')
+    sh.text('جدول مشخصات زیرپهنه‌های مسکونی پیشنهادی (ضوابط مطابق نگاره ۴-۵)', x1, y + 12, 6.5, 'TABLE-TEXT', 'MR')
     for k, t in enumerate(hdr):
         cell(sh, X[k + 1], y - 26, X[k], y, t, 4.2, (200, 220, 240))
     y -= 26
@@ -463,7 +511,7 @@ def zone_table(sh):
         cell(sh, X[k + 1], y - 14, X[k], y, v, 4.6, (235, 235, 235))
     y -= 14
     notes = ['ضوابط پیشنهادی:',
-             '- کدها، سطح اشغال، حداکثر طبقات، حداقل قطعه و تعداد واحد در هکتار عیناً از جدول «مشخصات زیر پهنه‌ها» (نگاره ۴-۵) کارفرما است.',
+             '- کدها، سطح اشغال، حداکثر طبقات، حداقل قطعه و تعداد واحد در هکتار عیناً از جدول «مشخصات زیر پهنه‌ها» (نگاره ۴-۵) است.',
              '- R111/R112 (تراکم کم): لبه جنوبی و غربی محله، روی قطعات کوچک‌تر نقشه پارسل‌بندی.',
              '- R121 (تراکم متوسط): بدنه اصلی مسکونی هر دو واحد همسایگی.',
              '- R122 (متوسط رو به بالا): بلوک‌های مجاور میدان و محور پیاده مرکزی و قطعات کوچک‌تر از حداقل R121.',
@@ -526,7 +574,7 @@ def floors_table(sh):
         a = sum(p['poly'].area for p in ps)
         g = sum(p['poly'].area * p['cov'] * p['floors'] for p in ps)
         tl += a; tg += g; n += len(ps)
-        vals = [fa(f) + ' طبقه' if f else 'هم‌سطح (P)', '، '.join(uses), fa(len(ps)), fa(round(a)), fa(round(g))]
+        vals = [fa(f) + ' طبقه' if f else 'همکف P', '، '.join(uses), fa(len(ps)), fa(round(a)), fa(round(g))]
         for k, v in enumerate(vals):
             cell(sh, X[k + 1], y - 15, X[k], y, v, 4.2 if k == 1 else 4.5, None, 'MR' if k == 1 else 'MC')
         sh.fillrect(X[0] - 14, y - 11, X[0] - 4, y - 4, 'TABLE-SWATCH', FLR_RGB[f])
@@ -537,7 +585,7 @@ def floors_table(sh):
     resfoot = sum(ZA['ALL'][z] * ZONES[z][2] for z in ZONES)
     avg = G['ALL']['RES'] / resfoot
     notes = ['یادداشت‌ها:',
-             '- تعداد طبقات بدون احتساب پیلوت و زیرزمین است؛ حداکثر طبقات مسکونی طبق نگاره ۴-۵ کارفرما (R111=۳، R112=۴، R121=۵، R122=۶، R133=۹).',
+             '- تعداد طبقات بدون احتساب پیلوت و زیرزمین است؛ حداکثر طبقات مسکونی طبق نگاره ۴-۵ (R111=۳، R112=۴، R121=۵، R122=۶، R133=۹).',
              f'- میانگین وزنی طبقات مسکونی: {fa(avg, 1)} طبقه؛ تراکم ساختمانی ناخالص کل محله: {fa(100 * tg / SITE.area)}٪.',
              '- بلندترین بلوک‌ها (۹ طبقه، R133) در شمال‌شرق، کنار مجموعه ورزشی و معبر جمع‌کننده قرار گرفته‌اند تا سایه آنها',
              '  روی مدارس و بوستان‌های کودک نیفتد؛ لبه جنوبی و غربی با ۳ و ۴ طبقه.',
@@ -550,6 +598,9 @@ LAYERS = {
  'TABLE-HEAD': 9, 'TABLE-SWATCH': 7, 'SITE-BOUNDARY': 1, 'UNIT-BOUNDARY': 1, 'PARCEL': 7, 'ROAD-EDGE': 8,
  'NET-AXIS': 7, 'NET-LABEL': 7, 'NET-CULDESAC': 1, 'BASE-PARCEL': 9, 'BASE-PARCEL-LINE': 8, 'KARFARMA-PARCEL': 7, 'KARFARMA-ZAMIN': 1,
 }
+
+LAYER_COLOR.update(LAYERS)
+LAYER_COLOR['MOSHAVER-LABEL'] = 7
 
 def setup_layers(doc):
     for k, c in LAYERS.items():
@@ -654,12 +705,14 @@ def build_all(outdir):
             m.set_redraw_order(order)
         except Exception:
             pass
-        fn = os.path.join(outdir, 'Overlay_on_employer_parcel_DWG.dxf')
+        fn = os.path.join(outdir, 'Overlay_on_parcel_plan.dxf')
         d.saveas(fn); singles.append(fn)
     return full, singles
 
 if __name__ == '__main__':
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/workspace/karlancer/land-preparation-plan/work/dxf')
+    if '--outline' in sys.argv:
+        OUTLINE_MODE[0] = True
     full, singles = build_all(out)
     print(full); print('\n'.join(singles))
     print('POP', POP)

@@ -25,6 +25,8 @@ def render(path, png, dpi=150, w_in=None):
     msp = doc.modelspace()
     for e in msp.query('MTEXT'):
         e.text = shape(e.text)
+    for e in msp.query('TEXT'):
+        e.dxf.text = shape(e.dxf.text)
     ext = ezdxf.bbox.extents(msp)
     W = ext.size.x; H = ext.size.y
     w_in = w_in or 33.1

@@ -14,3 +14,13 @@ Run with `PYTHONPATH=~/workspace/pylib` (ezdxf, shapely, openpyxl, python-docx, 
 `python3 scripts/dxfbuild.py <outdir>` (needs work/emp/parcel.dxf for the overlay), then `scripts/render.py`,
 `scripts/excel.py`, `scripts/docnote.py`, `scripts/previews_strong.py`.
 Land-use programme, streets and unit boundary live in `scripts/model.py`. The employer's reference books are not included.
+
+v3 (2026-12-19, after final delivery):
+- `scripts/cadtext.py`: AutoCAD-safe Persian text. ZWNJ → space, kashida/bidi marks removed, every line split into
+  single-direction runs (Persian / number-Latin / neutral) placed right-to-left as separate TEXT entities (FIT between
+  measured points, widths from HarfBuzz + Vazirmatn), manual line wrapping, no MTEXT. `dxfbuild.py --outline` instead
+  writes every run as filled HATCH glyph outlines (layer TEXT-OUTLINE; HarfBuzz shaping + skia-pathops overlap removal).
+- `scripts/report.py`: Word report of chapter 4 (vision/goals, content in `report_build/ch4_content.json`) and chapter 5
+  (land use per unit + محله, network, residential sub-zones, floors) with tables from the model and the map renders;
+  PDF via LibreOffice; also separate chapter files. Needs fonts B Nazanin + Vazirmatn and uharfbuzz, skia-pathops.
+- `scripts/docnote_final.py`: final assumptions note.
